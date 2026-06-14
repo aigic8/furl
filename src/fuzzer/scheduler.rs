@@ -5,9 +5,15 @@
 //! disagreement between a pair of parsers. The scheduler tracks the incidence
 //! of those species in each seed's mutation neighborhood and gives more energy
 //! to seeds with greater local Shannon entropy.
+//!
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::{
+    collections::{BTreeSet, HashMap, HashSet},
+    println,
+};
 
+use lazy_static::lazy_static;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::fuzzer::{
@@ -18,7 +24,7 @@ use crate::fuzzer::{
 pub type SeedId = usize;
 type SpeciesId = usize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum UrlSegment {
     Scheme,
     Username,
@@ -30,7 +36,7 @@ pub enum UrlSegment {
     Fragment,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DifferentialSpecies {
     Segment {
         left_parser: ParserKind,
@@ -213,7 +219,7 @@ impl PowerScheduler {
         }
 
         let species = species_for_finding(finding);
-        self.record_species(seed_id, species.iter().cloned())?;
+        self.record_species(seed_id, species.clone())?;
         Ok(species)
     }
 
@@ -258,6 +264,10 @@ impl PowerScheduler {
                 seed.incidence_log_sum +=
                     incidence_log(new_smoothed_incidence) - incidence_log(old_smoothed_incidence);
             }
+        }
+
+        if self.total_executions % 1000 == 0 {
+            println!("Hello")
         }
 
         self.total_executions = self.total_executions.saturating_add(1);

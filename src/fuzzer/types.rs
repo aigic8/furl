@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::fuzzer::parsers;
+use crate::fuzzer::{parsers, scheduler};
 
 use thiserror::Error;
 
@@ -19,8 +19,13 @@ pub enum FuzzerError {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Seed {
     pub input: String,
-    pub score: u8,
-    pub times_chosen: u64,
+    pub results: Option<SeedResults>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+pub struct SeedResults {
+    pub finding: Finding,
+    pub species: Vec<scheduler::DifferentialSpecies>,
 }
 
 pub type MutatorFunc = fn(input: &mut String) -> MutationKind;

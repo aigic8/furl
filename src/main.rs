@@ -21,16 +21,12 @@ fn main() {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 struct CompiledFinding {
     pub seed: f_types::Seed,
-    pub finding: f_types::Finding,
 }
 
-fn print_finding(finding: &f_types::Finding, seed: &f_types::Seed) {
+fn print_finding(seed: &f_types::Seed) {
     let mut seed = seed.clone();
     // json breaks the characterization of some bytes
     seed.input = STANDARD.encode(&seed.input);
-    let compiled_finding = CompiledFinding {
-        seed,
-        finding: finding.clone(),
-    };
+    let compiled_finding = CompiledFinding { seed };
     println!("{:}", serde_json::to_string(&compiled_finding).unwrap());
 }
