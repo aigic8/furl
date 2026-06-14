@@ -1,0 +1,33 @@
+pub mod funcs;
+
+use crate::fuzzer::types::*;
+
+const DEFAULT_MAX_ALTERATIONS: u8 = 4;
+
+pub struct Mutator {
+    pub functions: Vec<MutatorFunc>,
+    pub max_alterations: u8,
+}
+
+impl Mutator {
+    pub fn new() -> Self {
+        return Mutator {
+            functions: vec![
+                funcs::mutate_insert_random,
+                funcs::mutate_insert_special_char,
+                funcs::mutate_insert_special_sequence,
+            ],
+            max_alterations: DEFAULT_MAX_ALTERATIONS,
+        };
+    }
+
+    pub fn mutate(&self, input: &mut String) -> Vec<MutationKind> {
+        let alterations = rand::random_range(1..self.max_alterations + 1);
+        let mut res: Vec<MutationKind> = Vec::with_capacity(alterations as usize);
+        for _ in 0..alterations {
+            let mutator_func = self.functions[rand::random_range(0..self.functions.len())];
+            res.push(mutator_func(input));
+        }
+        return res;
+    }
+}
