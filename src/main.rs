@@ -21,12 +21,20 @@ use crate::fuzzer::parsers::types::ParserKind;
 #[derive(Parser)]
 struct Args {
     /// Number of independent fuzzer threads to run.
-    #[arg(long)]
+    #[arg(short, long)]
     threads: NonZeroUsize,
 
     /// Directory in which finding files are written.
-    #[arg(long)]
+    #[arg(short, long)]
     output: PathBuf,
+
+    /// parser 1 for fuzzing
+    #[arg(short, long, value_enum)]
+    right: ParserKind,
+
+    /// parser 2 for fuzzing
+    #[arg(short, long, value_enum)]
+    left: ParserKind,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -40,21 +48,65 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .install(|| {
             (0..args.threads.get())
                 .into_par_iter()
-                .try_for_each(|thread_number| run_fuzzer(thread_number, &args.output))
+                .try_for_each(|thread_number| {
+                    run_fuzzer(
+                        thread_number,
+                        &args.output,
+                        (args.right.to_owned(), args.left.to_owned()),
+                    )
+                })
         })?;
 
     Ok(())
 }
 
-fn run_fuzzer(thread_number: usize, output: &std::path::Path) -> io::Result<()> {
+fn run_fuzzer(
+    thread_number: usize,
+    output: &std::path::Path,
+    parsers: (ParserKind, ParserKind),
+) -> io::Result<()> {
     let _span = tracing::span!(Level::INFO, "fuzzer_thread", thread_number).entered();
-    let mut output_file = File::create(output.join(format!("fuzzer_{thread_number}")))?;
+    let mut output_file = File::create(output.join(format!(
+        "fuzzer_{}-{}_{thread_number}",
+        &parsers.0, &parsers.1
+    )))?;
     let mut fuzzer = fuzzer::Fuzzer::new(
         vec![
-            String::from("https://google.com/hello/world?q1=hello&q2=there#salam"),
-            String::from("/hello/there"),
-        ],
-        (ParserKind::Rust, ParserKind::Python),
+            // Complete hierarchical URL
+            "https://user:p%40ss@example.com:8443/a/b;c?x=1&x=2#frag",
+            // Basic authority variations
+            "http://example.com",
+            "http://example.com/",
+            "https://example.com:443/path",
+            "https://example.com./path",
+            // IP address interpretations
+            "http://127.0.0.1:80/a",
+            "http://[::1]:8080/a",
+            "http://0177.0.0.1/a",
+            "http://0x7f000001/a",
+            // Unicode and IDNA
+            "https://bücher.example/café?q=✓#résumé",
+            "https://xn--bcher-kva.example/%C3%A9",
+            // Path normalization
+            "https://example.com/a/./b/../c",
+            "https://example.com//a///b",
+            "https://example.com/%2e%2e/%2f/%00",
+            // Other schemes
+            "file:///etc/passwd",
+            "file://localhost/C:/Windows/System32",
+            "mailto:user@example.com?subject=test",
+            "custom:opaque-data?query#fragment",
+            // Deliberately questionable inputs
+            "https:\\\\example.com\\a\\b",
+            "http:///missing-host",
+            "http://user@@example.com/",
+            "http://example.com:65536/",
+            "http://example.com/%",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect(),
+        parsers,
         move |seed| write_finding(&mut output_file, seed),
     )
     .expect("initial fuzzer seeds must not be empty");

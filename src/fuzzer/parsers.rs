@@ -10,6 +10,7 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 
 const DEFAULT_GO_APP_PORT: u32 = 8080;
 const DEFAULT_PYTHON_APP_PORT: u32 = 8081;
+const DEFAULT_NODE_APP_PORT: u32 = 8082;
 
 pub struct Parser {
     http_client: reqwest::blocking::Client,
@@ -53,6 +54,7 @@ impl Parser {
                     ParserKind::Rust => self.fuzz_rust_parser(input),
                     ParserKind::Go => self.fuzz_go_parser(input),
                     ParserKind::Python => self.fuzz_python_parser(input),
+                    ParserKind::Node => self.fuzz_node_parser(input),
                 };
                 (parser.to_owned(), parser_result)
             },
@@ -60,11 +62,15 @@ impl Parser {
     }
 
     pub fn fuzz_go_parser(&self, input: &str) -> ParserResult {
-        self.fuzz_http_based_parser(&ParserKind::Go, "Go", input)
+        self.fuzz_http_based_parser(&ParserKind::Go, input)
     }
 
     pub fn fuzz_python_parser(&self, input: &str) -> ParserResult {
-        self.fuzz_http_based_parser(&ParserKind::Python, "Python", input)
+        self.fuzz_http_based_parser(&ParserKind::Python, input)
+    }
+
+    pub fn fuzz_node_parser(&self, input: &str) -> ParserResult {
+        self.fuzz_http_based_parser(&ParserKind::Node, input)
     }
 
     pub fn fuzz_rust_parser(&self, input: &str) -> ParserResult {
@@ -87,12 +93,7 @@ impl Parser {
         }
     }
 
-    pub fn fuzz_http_based_parser(
-        &self,
-        parser: &ParserKind,
-        name: &str,
-        input: &str,
-    ) -> ParserResult {
+    pub fn fuzz_http_based_parser(&self, parser: &ParserKind, input: &str) -> ParserResult {
         let input_b64 = STANDARD.encode(input);
         let response = self
             .http_client
@@ -101,7 +102,7 @@ impl Parser {
             .send()
             .map_err(|err| {
                 ParserError::HttpError(format!(
-                    "error sending post request to {name} app: {:}",
+                    "error sending post request to {parser} app: {:}",
                     err
                 ))
             })?;
@@ -113,12 +114,12 @@ impl Parser {
         match &result {
             Err(error @ (ParserError::HttpError(_) | ParserError::AppError(_))) => {
                 if self.parsers_healthy[parser].replace(false) {
-                    tracing::warn!(%error, "{name} parser service became unavailable");
+                    tracing::warn!(%error, "{parser} parser service became unavailable");
                 }
             }
             _ => {
                 if !self.parsers_healthy[parser].replace(true) {
-                    tracing::info!("{name} parser service recovered");
+                    tracing::info!("{parser} parser service recovered");
                 }
             }
         }
@@ -183,6 +184,7 @@ fn get_parser_fuzz_url(parser: &ParserKind) -> String {
         }
         ParserKind::Python => format!("http://127.0.0.1:{DEFAULT_PYTHON_APP_PORT}/fuzz"),
         ParserKind::Go => format!("http://127.0.0.1:{DEFAULT_GO_APP_PORT}/fuzz"),
+        ParserKind::Node => format!("http://127.0.0.1:{DEFAULT_NODE_APP_PORT}/fuzz"),
     }
 }
 

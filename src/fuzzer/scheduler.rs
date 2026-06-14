@@ -695,6 +695,7 @@ fn parser_rank(parser: &ParserKind) -> u8 {
         ParserKind::Go => 0,
         ParserKind::Rust => 1,
         ParserKind::Python => 2,
+        ParserKind::Node => 3,
     }
 }
 

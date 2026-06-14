@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use clap::ValueEnum;
+
 use thiserror::Error;
 
 #[derive(Debug, Error, Clone, PartialEq, Serialize, Deserialize)]
@@ -53,9 +55,25 @@ pub struct ParserURL {
 }
 
 /// types of parsers
-#[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Clone)]
+#[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Clone, ValueEnum)]
 pub enum ParserKind {
     Python,
     Go,
     Rust,
+    Node,
+}
+
+impl std::fmt::Display for ParserKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{}",
+            match self {
+                Self::Python => "python",
+                Self::Go => "go",
+                Self::Rust => "rust",
+                Self::Node => "node",
+            }
+        )
+    }
 }

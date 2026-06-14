@@ -136,7 +136,12 @@ mod tests {
 
     #[test]
     fn corpus_compaction_matches_scheduler_membership() {
-        let mut fuzzer = Fuzzer::new(vec!["initial".to_owned()], |_| {}).unwrap();
+        let mut fuzzer = Fuzzer::new(
+            vec!["initial".to_owned()],
+            (ParserKind::Rust, ParserKind::Go),
+            |_| {},
+        )
+        .unwrap();
         fuzzer.scheduler = scheduler::PowerScheduler::new(scheduler::SchedulerConfig {
             max_number_of_seeds: 3,
             number_of_retained_seeds: 1,

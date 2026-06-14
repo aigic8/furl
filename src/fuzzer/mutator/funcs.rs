@@ -77,6 +77,54 @@ static NKFC: [char; 176] = [
     '\u{ffe8}', '\u{ffe9}', '\u{ffea}', '\u{ffeb}', '\u{ffec}', '\u{ffed}', '\u{ffee}', '\u{ffef}',
 ];
 
+pub fn mutate_insert_random_after_scheme(input: &mut String) -> MutationKind {
+    let rand_position = random_char_boundary(input, Some(7), None);
+    let random_special_char: char = rand::random();
+    input.insert(rand_position, random_special_char);
+    return MutationKind::InsertionRandomChar(random_special_char);
+}
+
+pub fn mutate_insert_special_char_after_scheme(input: &mut String) -> MutationKind {
+    let rand_position = random_char_boundary(input, Some(7), None);
+    let random_special_char = SPECIAL_CHARS[rand::random_range(..SPECIAL_CHARS.len())];
+    input.insert(rand_position, random_special_char);
+    return MutationKind::InsertionSpecialChar(random_special_char);
+}
+
+pub fn mutate_insert_enclosed_alpha_numeric_after_scheme(input: &mut String) -> MutationKind {
+    let rand_position = random_char_boundary(input, Some(7), None);
+    let random_char = ENCLOSED_ALPHA_NUMERIC[rand::random_range(..ENCLOSED_ALPHA_NUMERIC.len())];
+    input.insert(rand_position, random_char);
+    return MutationKind::InsertionEnclosedAlphaNumeric(random_char);
+}
+
+pub fn mutate_insert_half_full_width_after_scheme(input: &mut String) -> MutationKind {
+    let rand_position = random_char_boundary(input, Some(7), None);
+    let random_char = HALF_FULL_WIDTH[rand::random_range(..HALF_FULL_WIDTH.len())];
+    input.insert(rand_position, random_char);
+    return MutationKind::InsertionHalfFullWidth(random_char);
+}
+
+pub fn mutate_insert_nkfc_after_scheme(input: &mut String) -> MutationKind {
+    let rand_position = random_char_boundary(input, Some(7), None);
+    let random_char = NKFC[rand::random_range(..NKFC.len())];
+    input.insert(rand_position, random_char);
+    return MutationKind::InsertionNkfc(random_char);
+}
+
+pub fn mutate_insert_special_sequence_after_scheme(input: &mut String) -> MutationKind {
+    let combo_len = rand::random_range(2..4);
+    let mut chars_vec = Vec::with_capacity(combo_len);
+    for _ in 0..combo_len {
+        let random_special_char = SPECIAL_CHARS[rand::random_range(..SPECIAL_CHARS.len())];
+        chars_vec.push(random_special_char);
+    }
+    let rand_position = random_char_boundary(input, Some(7), None);
+    let combo: String = chars_vec.into_iter().collect();
+    input.insert_str(rand_position, &combo);
+    return MutationKind::InsertionSpecialSequence(combo);
+}
+
 pub fn mutate_insert_random(input: &mut String) -> MutationKind {
     let rand_position = random_char_boundary(input, None, None);
     let random_special_char: char = rand::random();
