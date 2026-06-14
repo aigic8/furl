@@ -11,5 +11,5 @@ URL fuzzer
       important seeds and run the second instance
 - [ ] add testing url parsed with base string (url decode the path infinite
       times)
-- [ ] test with api endpoints instead of executing the app each time, it would
+- [x] test with api endpoints instead of executing the app each time, it would
       be much faster in languages like Node.js and Python

@@ -4,36 +4,68 @@ use url::Url;
 
 use types::*;
 
-use std::{collections::HashMap, process::Command};
+use std::collections::HashMap;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 
-const GO_APP_BINARY_PATH: &'static str = "./subApps/bin/go";
+const DEFAULT_GO_APP_PORT: u32 = 8080;
 
-pub fn run_parsers(input: &str) -> HashMap<ParserKind, ParserResult> {
-    let mut res = HashMap::<ParserKind, ParserResult>::new();
-    res.insert(ParserKind::Rust, run_rust_parser(input));
-    res.insert(ParserKind::Go, run_go_parser(input));
-    return res;
+pub struct Parser {
+    http_client: reqwest::blocking::Client,
+    go_fuzz_url: String,
 }
 
-pub fn run_rust_parser(input: &str) -> ParserResult {
-    match Url::parse(input) {
-        Ok(url) => Ok(encode_parser_url(ParserURL {
-            scheme: url.scheme().to_owned(),
-            username: url.username().to_owned(),
-            password: url.password().unwrap_or("").to_owned(),
-            host: url.host().map_or(String::from(""), |host| host.to_string()),
-            port: url.port().map_or(String::from(""), |port| port.to_string()),
-            path: url.path().to_string(),
-            query: url
-                .query()
-                .map_or(String::from(""), |query| query.to_string()),
-            fragment: url
-                .fragment()
-                .map_or(String::from(""), |frag| frag.to_string()),
-        })),
-        Err(err) => Err(ParserError::ParseError(err.to_string())),
+impl Default for Parser {
+    fn default() -> Self {
+        Self {
+            http_client: reqwest::blocking::Client::new(),
+            go_fuzz_url: format!("http://localhost:{DEFAULT_GO_APP_PORT}/fuzz"),
+        }
+    }
+}
+
+impl Parser {
+    pub fn fuzz_go_parser(&self, input: &str) -> ParserResult {
+        let input_b64 = STANDARD.encode(input);
+        let result = self
+            .http_client
+            .post(&self.go_fuzz_url)
+            .body(input_b64)
+            .send()
+            .map_err(|err| {
+                ParserError::HttpError(format!("error sending post request to go app: {:}", err))
+            })?;
+        let response_body = result.bytes().map_err(|err| {
+            ParserError::HttpError(format!("error getting response bytes: {err}"))
+        })?;
+        parse_raw_parser_json(&response_body)
+    }
+
+    pub fn fuzz_parsers(&self, input: &str) -> HashMap<ParserKind, ParserResult> {
+        let mut res = HashMap::<ParserKind, ParserResult>::new();
+        res.insert(ParserKind::Rust, self.fuzz_rust_parser(input));
+        res.insert(ParserKind::Go, self.fuzz_go_parser(input));
+        return res;
+    }
+
+    pub fn fuzz_rust_parser(&self, input: &str) -> ParserResult {
+        match Url::parse(input) {
+            Ok(url) => Ok(encode_parser_url(ParserURL {
+                scheme: url.scheme().to_owned(),
+                username: url.username().to_owned(),
+                password: url.password().unwrap_or("").to_owned(),
+                host: url.host().map_or(String::from(""), |host| host.to_string()),
+                port: url.port().map_or(String::from(""), |port| port.to_string()),
+                path: url.path().to_string(),
+                query: url
+                    .query()
+                    .map_or(String::from(""), |query| query.to_string()),
+                fragment: url
+                    .fragment()
+                    .map_or(String::from(""), |frag| frag.to_string()),
+            })),
+            Err(err) => Err(ParserError::ParseError(err.to_string())),
+        }
     }
 }
 
@@ -50,16 +82,6 @@ fn encode_parser_url(url: ParserURL) -> ParserURL {
         query: encode(url.query),
         fragment: encode(url.fragment),
     }
-}
-
-pub fn run_go_parser(input: &str) -> ParserResult {
-    let input_b64 = STANDARD.encode(input);
-    let output = Command::new(GO_APP_BINARY_PATH)
-        .arg(input_b64)
-        .output()
-        .map_err(|_| ParserError::Crash)?;
-
-    parse_raw_parser_json(&output.stdout)
 }
 
 fn parse_raw_parser_json(raw_json: &[u8]) -> ParserResult {
@@ -157,8 +179,9 @@ mod tests {
 
     #[test]
     fn rust_parser_returns_base64_encoded_fields() {
+        let p = Parser::default();
         assert_eq!(
-            run_rust_parser("https://user:p%40ss@example.com:8443/a%20b?q=%26#sec"),
+            p.fuzz_rust_parser("https://user:p%40ss@example.com:8443/a%20b?q=%26#sec"),
             Ok(ParserURL {
                 scheme: "aHR0cHM=".to_owned(),
                 username: "dXNlcg==".to_owned(),

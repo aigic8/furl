@@ -7,14 +7,13 @@ use std::collections::HashMap;
 
 use types::*;
 
-use crate::fuzzer::parsers::run_parsers;
-
 pub struct Fuzzer<F>
 where
     F: FnMut(&Seed),
 {
     corpus: HashMap<usize, Seed>,
     next_seed_id: usize,
+    parsers: parsers::Parser,
     mutator: mutator::Mutator,
     scheduler: scheduler::PowerScheduler,
     on_finding: F,
@@ -51,6 +50,7 @@ where
             corpus: initial_seeds,
             mutator: mutator::Mutator::new(),
             scheduler: power_scheduler,
+            parsers: parsers::Parser::default(),
             on_finding,
             next_seed_id,
         };
@@ -80,7 +80,7 @@ where
 
             let mut mutated_input = seed.input.clone();
             let _ = self.mutator.mutate(&mut mutated_input);
-            let finding = run_parsers(&mutated_input);
+            let finding = self.parsers.fuzz_parsers(&mutated_input);
 
             self.scheduler.add_seed(self.next_seed_id);
             let species = self

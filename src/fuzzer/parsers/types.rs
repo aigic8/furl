@@ -10,6 +10,8 @@ pub enum ParserError {
     ParseError(String),
     #[error("had application error during executing the parser (reading io, or...): `{0}`)")]
     AppError(String),
+    #[error("http error: `{0}`")]
+    HttpError(String),
 }
 
 /// derived from Result, abstraction over the raw json parser result to be more usable with rust

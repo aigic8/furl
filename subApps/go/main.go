@@ -3,8 +3,12 @@ package main
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
+	"strings"
 )
 
 type parserURL struct {
@@ -18,7 +22,7 @@ type parserURL struct {
 	Fragment string `json:"fragment"`
 }
 
-type successResult struct {
+type SuccessRespond struct {
 	URL parserURL `json:"url"`
 }
 
@@ -43,14 +47,14 @@ func encodeParserURL(parsed parserURL) parserURL {
 	}
 }
 
-func parse(rawURL string) (successResult, error) {
+func parse(rawURL string) (SuccessRespond, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
-		return successResult{}, err
+		return SuccessRespond{}, err
 	}
 
 	password, _ := parsed.User.Password()
-	return successResult{URL: encodeParserURL(parserURL{
+	return SuccessRespond{URL: encodeParserURL(parserURL{
 		Scheme:   parsed.Scheme,
 		Username: parsed.User.Username(),
 		Password: password,
@@ -62,24 +66,57 @@ func parse(rawURL string) (successResult, error) {
 	})}, nil
 }
 
-func main() {
-	var result any
-	if len(os.Args) < 2 {
-		result = failureResult{Error: "missing URL argument"}
-	} else {
-		URLStr, err := base64.StdEncoding.DecodeString(os.Args[1])
-		if err != nil {
-			result = failureResult{Error: "bad base64"}
-		}
-		{
-			if parsed, err := parse(string(URLStr)); err != nil {
-				result = failureResult{Error: err.Error()}
-			} else {
-				result = parsed
-			}
-		}
+func handler(w http.ResponseWriter, r *http.Request) {
+	URLb64Bytes, err := io.ReadAll(r.Body)
+	if err != nil {
+		errRespond(w, fmt.Sprintf("could not read the body: %v", err), http.StatusBadRequest)
+		return
+	}
+	defer r.Body.Close()
+
+	URLb64Str := strings.TrimSpace(string(URLb64Bytes))
+	if URLb64Str == "" {
+		errRespond(w, "empty url in request body", http.StatusBadRequest)
+		return
 	}
 
-	// Returning from main keeps parser failures distinct from application crashes.
-	_ = json.NewEncoder(os.Stdout).Encode(result)
+	URLBytes, err := base64.StdEncoding.DecodeString(URLb64Str)
+	if err != nil {
+		errRespond(w, fmt.Sprintf("could not decode url string from base64: %v", err), http.StatusBadRequest)
+		return
+	}
+
+	respond, err := parse(string(URLBytes))
+	if err != nil {
+		errRespond(w, fmt.Sprintf("parsing url: %v", err), http.StatusInternalServerError)
+		return
+	} else {
+		successRespond(w, respond)
+	}
+}
+
+func successRespond(w http.ResponseWriter, respond SuccessRespond) {
+	// TODO: error handling
+	successRespondBytes, _ := json.Marshal(respond)
+	w.WriteHeader(http.StatusOK)
+	w.Write(successRespondBytes)
+}
+
+func errRespond(w http.ResponseWriter, err string, status int) {
+	// TODO: error handling
+	errJsonBytes, _ := json.Marshal(failureResult{Error: err})
+	w.WriteHeader(status)
+	w.Write(errJsonBytes)
+}
+
+func main() {
+	if len(os.Args) < 2 {
+		panic("run url argument is required")
+	}
+	URLRunArg := os.Args[1]
+
+	http.HandleFunc("/fuzz", handler)
+	if err := http.ListenAndServe(URLRunArg, nil); err != nil {
+		panic(fmt.Sprintf("error running the server: %v", err))
+	}
 }
