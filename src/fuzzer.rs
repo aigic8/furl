@@ -73,7 +73,6 @@ where
                 .schedule()
                 .ok_or(FuzzerError::NoSeedToSchedule)?;
 
-            eprintln!("GETTING NEW SEED");
             let seed = self
                 .corpus
                 .get(&seed_id)
@@ -83,15 +82,11 @@ where
             let _ = self.mutator.mutate(&mut mutated_input);
             let finding = run_parsers(&mutated_input);
 
-            eprintln!("ADDING NEW FINDING");
             self.scheduler.add_seed(self.next_seed_id);
             let species = self
                 .scheduler
                 .record_finding(seed_id, &finding)
-                .map_err(|err| {
-                    eprintln!("{:?}: {:?}", err, &finding);
-                    FuzzerError::SeedNotFound(seed_id)
-                })?;
+                .map_err(|_| FuzzerError::SeedNotFound(seed_id))?;
 
             let new_seed = Seed {
                 input: mutated_input,

@@ -19,7 +19,7 @@ pub fn run_parsers(input: &str) -> HashMap<ParserKind, ParserResult> {
 
 pub fn run_rust_parser(input: &str) -> ParserResult {
     match Url::parse(input) {
-        Ok(url) => Ok(ParserURL {
+        Ok(url) => Ok(encode_parser_url(ParserURL {
             scheme: url.scheme().to_owned(),
             username: url.username().to_owned(),
             password: url.password().unwrap_or("").to_owned(),
@@ -32,8 +32,23 @@ pub fn run_rust_parser(input: &str) -> ParserResult {
             fragment: url
                 .fragment()
                 .map_or(String::from(""), |frag| frag.to_string()),
-        }),
+        })),
         Err(err) => Err(ParserError::ParseError(err.to_string())),
+    }
+}
+
+fn encode_parser_url(url: ParserURL) -> ParserURL {
+    let encode = |value: String| STANDARD.encode(value);
+
+    ParserURL {
+        scheme: encode(url.scheme),
+        username: encode(url.username),
+        password: encode(url.password),
+        host: encode(url.host),
+        port: encode(url.port),
+        path: encode(url.path),
+        query: encode(url.query),
+        fragment: encode(url.fragment),
     }
 }
 
@@ -57,30 +72,25 @@ fn parse_raw_parser_json(raw_json: &[u8]) -> ParserResult {
 
     match result {
         ParserAppRawResult::Success(res) => {
-            let decode = |value: String| {
-                let bytes = STANDARD.decode(value).map_err(|err| {
+            let validate = |value: String| {
+                STANDARD.decode(&value).map_err(|err| {
                     ParserError::AppError(format!(
                         "error parsing json field value: {:?}",
                         err.to_string()
                     ))
                 })?;
-                String::from_utf8(bytes).map_err(|err| {
-                    ParserError::AppError(format!(
-                        "error json field value bytes to string: {:?}",
-                        err.to_string()
-                    ))
-                })
+                Ok(value)
             };
 
             Ok(ParserURL {
-                scheme: decode(res.url.scheme)?,
-                username: decode(res.url.username)?,
-                password: decode(res.url.password)?,
-                host: decode(res.url.host)?,
-                port: decode(res.url.port)?,
-                path: decode(res.url.path)?,
-                query: decode(res.url.query)?,
-                fragment: decode(res.url.fragment)?,
+                scheme: validate(res.url.scheme)?,
+                username: validate(res.url.username)?,
+                password: validate(res.url.password)?,
+                host: validate(res.url.host)?,
+                port: validate(res.url.port)?,
+                path: validate(res.url.path)?,
+                query: validate(res.url.query)?,
+                fragment: validate(res.url.fragment)?,
             })
         }
         ParserAppRawResult::Failure(err) => Err(ParserError::ParseError(err.error)),
@@ -92,7 +102,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_and_decodes_raw_parser_json() {
+    fn parses_and_preserves_base64_raw_parser_json() {
         let raw_json = br#"{
             "url": {
                 "scheme": "aHR0cHM=",
@@ -109,14 +119,55 @@ mod tests {
         assert_eq!(
             parse_raw_parser_json(raw_json),
             Ok(ParserURL {
-                scheme: "https".to_owned(),
-                username: "user".to_owned(),
-                password: "p@ss".to_owned(),
-                host: "example.com".to_owned(),
-                port: "8443".to_owned(),
-                path: "/a%20b".to_owned(),
-                query: "q=%26".to_owned(),
-                fragment: "sec".to_owned(),
+                scheme: "aHR0cHM=".to_owned(),
+                username: "dXNlcg==".to_owned(),
+                password: "cEBzcw==".to_owned(),
+                host: "ZXhhbXBsZS5jb20=".to_owned(),
+                port: "ODQ0Mw==".to_owned(),
+                path: "L2ElMjBi".to_owned(),
+                query: "cT0lMjY=".to_owned(),
+                fragment: "c2Vj".to_owned(),
+            })
+        );
+    }
+
+    #[test]
+    fn preserves_base64_fields_containing_invalid_utf8() {
+        let raw_json = br#"{
+            "url": {
+                "scheme": "aHR0cA==",
+                "username": "w1ip",
+                "password": "",
+                "host": "ZXhhbXBsZS5jb20=",
+                "port": "",
+                "path": "Lw==",
+                "query": "",
+                "fragment": ""
+            }
+        }"#;
+
+        let result = parse_raw_parser_json(raw_json).unwrap();
+
+        assert_eq!(result.username, "w1ip");
+        assert_eq!(
+            STANDARD.decode(result.username).unwrap(),
+            [0xc3, 0x58, 0xa9]
+        );
+    }
+
+    #[test]
+    fn rust_parser_returns_base64_encoded_fields() {
+        assert_eq!(
+            run_rust_parser("https://user:p%40ss@example.com:8443/a%20b?q=%26#sec"),
+            Ok(ParserURL {
+                scheme: "aHR0cHM=".to_owned(),
+                username: "dXNlcg==".to_owned(),
+                password: "cCU0MHNz".to_owned(),
+                host: "ZXhhbXBsZS5jb20=".to_owned(),
+                port: "ODQ0Mw==".to_owned(),
+                path: "L2ElMjBi".to_owned(),
+                query: "cT0lMjY=".to_owned(),
+                fragment: "c2Vj".to_owned(),
             })
         );
     }

@@ -37,7 +37,7 @@ pub enum ParserAppRawResult {
     Failure(ParserAppRawFailure),
 }
 
-/// the shape of url in json sent by parser apps in json
+/// Parsed URL components encoded with standard padded base64 for byte-safe comparison.
 #[derive(Debug, PartialEq, Clone, Serialize, Deserialize)]
 pub struct ParserURL {
     pub scheme: String,
