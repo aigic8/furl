@@ -1,3 +1,4 @@
 version: "v0.2"
 words:
   - funcs
+  - justfile
