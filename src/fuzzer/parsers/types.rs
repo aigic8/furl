@@ -55,6 +55,7 @@ pub struct ParserURL {
 /// types of parsers
 #[derive(Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Clone)]
 pub enum ParserKind {
+    Python,
     Go,
     Rust,
 }

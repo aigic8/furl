@@ -3,3 +3,6 @@ sbuild:
 
 run-go:
 	./subApps/bin/go localhost:8080 
+
+run-py:
+	./subApps/python/.venv/bin/python ./subApps/python/main.py localhost:8081

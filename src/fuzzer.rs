@@ -7,6 +7,8 @@ use std::collections::HashMap;
 
 use types::*;
 
+use crate::fuzzer::parsers::{Parser, types::ParserKind};
+
 pub struct Fuzzer<F>
 where
     F: FnMut(&Seed),
@@ -23,7 +25,11 @@ impl<F> Fuzzer<F>
 where
     F: FnMut(&Seed),
 {
-    pub fn new(initial_inputs: Vec<String>, on_finding: F) -> Result<Self, FuzzerError> {
+    pub fn new(
+        initial_inputs: Vec<String>,
+        parsers: (ParserKind, ParserKind),
+        on_finding: F,
+    ) -> Result<Self, FuzzerError> {
         if initial_inputs.is_empty() {
             tracing::warn!("refusing to initialize fuzzer without seeds");
             return Err(FuzzerError::EmptyInitialSeeds);
@@ -52,7 +58,7 @@ where
             corpus: initial_seeds,
             mutator: mutator::Mutator::new(),
             scheduler: power_scheduler,
-            parsers: parsers::Parser::default(),
+            parsers: Parser::new(parsers),
             on_finding,
             next_seed_id,
         };

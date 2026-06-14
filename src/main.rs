@@ -16,6 +16,8 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 use tracing::Level;
 
+use crate::fuzzer::parsers::types::ParserKind;
+
 #[derive(Parser)]
 struct Args {
     /// Number of independent fuzzer threads to run.
@@ -52,6 +54,7 @@ fn run_fuzzer(thread_number: usize, output: &std::path::Path) -> io::Result<()> 
             String::from("https://google.com/hello/world?q1=hello&q2=there#salam"),
             String::from("/hello/there"),
         ],
+        (ParserKind::Rust, ParserKind::Python),
         move |seed| write_finding(&mut output_file, seed),
     )
     .expect("initial fuzzer seeds must not be empty");
