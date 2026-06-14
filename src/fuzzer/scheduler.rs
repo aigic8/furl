@@ -159,6 +159,7 @@ impl PowerScheduler {
             "number_of_retained_seeds must be less than max_number_of_seeds"
         );
 
+        tracing::debug!(?config, "initialized power scheduler");
         Self {
             config,
             seeds: HashMap::new(),
@@ -206,7 +207,15 @@ impl PowerScheduler {
             return None;
         }
 
+        let previous_seed_count = self.seeds.len();
         let retained = self.select_seeds_to_retain();
+        tracing::info!(
+            previous_seed_count,
+            retained_seed_count = retained.len(),
+            species_count = self.species.len(),
+            total_executions = self.total_executions,
+            "compacting corpus and starting new scheduling epoch"
+        );
         self.start_new_epoch(&retained);
         Some(retained)
     }
@@ -470,6 +479,7 @@ impl PowerScheduler {
             *species_id
         } else {
             let species_id = self.species.len();
+            tracing::info!(species_id, ?species, "discovered differential species");
             self.species.push(GlobalSpecies { incidence: 0 });
             self.species_ids.insert(species, species_id);
             species_id

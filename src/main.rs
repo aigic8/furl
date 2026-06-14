@@ -14,6 +14,7 @@ use fuzzer::types as f_types;
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
+use tracing::Level;
 
 #[derive(Parser)]
 struct Args {
@@ -27,6 +28,7 @@ struct Args {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt::init();
     let args = Args::parse();
     fs::create_dir_all(&args.output)?;
 
@@ -43,6 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn run_fuzzer(thread_number: usize, output: &std::path::Path) -> io::Result<()> {
+    let _span = tracing::span!(Level::INFO, "fuzzer_thread", thread_number).entered();
     let mut output_file = File::create(output.join(format!("fuzzer_{thread_number}")))?;
     let mut fuzzer = fuzzer::Fuzzer::new(
         vec![
@@ -64,6 +67,22 @@ struct CompiledFinding {
 }
 
 fn write_finding(output: &mut File, seed: &f_types::Seed) {
+    // we are mostly interested in findings with segment differences. If we write all of the results
+    // into files, the file size would grow really fast which is unsustainable in long runs.
+    if let Some(results) = &seed.results {
+        let has_segment_difference = results.species.iter().any(|species| {
+            matches!(
+                species,
+                fuzzer::scheduler::DifferentialSpecies::Segments { .. }
+            )
+        });
+        if !has_segment_difference {
+            return;
+        }
+    } else {
+        return;
+    }
+
     let mut seed = seed.clone();
     // json breaks the characterization of some bytes
     seed.input = STANDARD.encode(&seed.input);

@@ -1,6 +1,6 @@
 mod mutator;
 pub mod parsers;
-mod scheduler;
+pub mod scheduler;
 pub mod types;
 
 use std::collections::HashMap;
@@ -25,9 +25,11 @@ where
 {
     pub fn new(initial_inputs: Vec<String>, on_finding: F) -> Result<Self, FuzzerError> {
         if initial_inputs.is_empty() {
+            tracing::warn!("refusing to initialize fuzzer without seeds");
             return Err(FuzzerError::EmptyInitialSeeds);
         }
 
+        tracing::info!(initial_seeds = initial_inputs.len(), "initializing fuzzer");
         let mut next_seed_id = 0;
         let mut initial_seeds: HashMap<usize, Seed> = HashMap::new();
         for input in initial_inputs.into_iter() {
@@ -59,24 +61,33 @@ where
     }
 
     pub fn run(&mut self, max_steps: Option<u64>) -> Result<(), FuzzerError> {
+        tracing::info!(
+            ?max_steps,
+            corpus_size = self.corpus.len(),
+            "starting fuzzing run"
+        );
         let mut step = 0;
         loop {
             step += 1;
             if let Some(max_steps) = max_steps {
                 if step >= max_steps {
+                    tracing::info!(steps = step - 1, "fuzzing run reached step limit");
                     break;
                 }
             }
 
-            let seed_id = self
-                .scheduler
-                .schedule()
-                .ok_or(FuzzerError::NoSeedToSchedule)?;
+            let seed_id = self.scheduler.schedule().ok_or_else(|| {
+                tracing::error!(
+                    corpus_size = self.corpus.len(),
+                    "scheduler returned no seed"
+                );
+                FuzzerError::NoSeedToSchedule
+            })?;
 
-            let seed = self
-                .corpus
-                .get(&seed_id)
-                .ok_or(FuzzerError::SeedNotFound(seed_id))?;
+            let seed = self.corpus.get(&seed_id).ok_or_else(|| {
+                tracing::error!(seed_id, "scheduled seed is missing from corpus");
+                FuzzerError::SeedNotFound(seed_id)
+            })?;
 
             let mut mutated_input = seed.input.clone();
             let _ = self.mutator.mutate(&mut mutated_input);
@@ -86,7 +97,10 @@ where
             let species = self
                 .scheduler
                 .record_finding(seed_id, &finding)
-                .map_err(|_| FuzzerError::SeedNotFound(seed_id))?;
+                .map_err(|error| {
+                    tracing::warn!(seed_id, %error, "could not record parser finding");
+                    FuzzerError::SeedNotFound(seed_id)
+                })?;
 
             let new_seed = Seed {
                 input: mutated_input,

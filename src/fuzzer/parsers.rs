@@ -4,7 +4,7 @@ use url::Url;
 
 use types::*;
 
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 
@@ -13,32 +13,55 @@ const DEFAULT_GO_APP_PORT: u32 = 8080;
 pub struct Parser {
     http_client: reqwest::blocking::Client,
     go_fuzz_url: String,
+    go_parser_healthy: Cell<bool>,
 }
 
 impl Default for Parser {
     fn default() -> Self {
-        Self {
+        let parser = Self {
             http_client: reqwest::blocking::Client::new(),
             go_fuzz_url: format!("http://localhost:{DEFAULT_GO_APP_PORT}/fuzz"),
-        }
+            go_parser_healthy: Cell::new(true),
+        };
+        tracing::debug!(go_parser_url = %parser.go_fuzz_url, "initialized parser clients");
+        parser
     }
 }
 
 impl Parser {
     pub fn fuzz_go_parser(&self, input: &str) -> ParserResult {
         let input_b64 = STANDARD.encode(input);
-        let result = self
-            .http_client
-            .post(&self.go_fuzz_url)
-            .body(input_b64)
-            .send()
-            .map_err(|err| {
-                ParserError::HttpError(format!("error sending post request to go app: {:}", err))
+        let result = (|| {
+            let response = self
+                .http_client
+                .post(&self.go_fuzz_url)
+                .body(input_b64)
+                .send()
+                .map_err(|err| {
+                    ParserError::HttpError(format!(
+                        "error sending post request to go app: {:}",
+                        err
+                    ))
+                })?;
+            let response_body = response.bytes().map_err(|err| {
+                ParserError::HttpError(format!("error getting response bytes: {err}"))
             })?;
-        let response_body = result.bytes().map_err(|err| {
-            ParserError::HttpError(format!("error getting response bytes: {err}"))
-        })?;
-        parse_raw_parser_json(&response_body)
+            parse_raw_parser_json(&response_body)
+        })();
+
+        match &result {
+            Err(error @ (ParserError::HttpError(_) | ParserError::AppError(_))) => {
+                if self.go_parser_healthy.replace(false) {
+                    tracing::warn!(%error, "Go parser service became unavailable");
+                }
+            }
+            _ => {
+                if !self.go_parser_healthy.replace(true) {
+                    tracing::info!("Go parser service recovered");
+                }
+            }
+        }
+        result
     }
 
     pub fn fuzz_parsers(&self, input: &str) -> HashMap<ParserKind, ParserResult> {

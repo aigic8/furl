@@ -11,7 +11,7 @@ pub struct Mutator {
 
 impl Mutator {
     pub fn new() -> Self {
-        return Mutator {
+        let mutator = Mutator {
             functions: vec![
                 funcs::mutate_insert_random,
                 funcs::mutate_insert_special_char,
@@ -23,6 +23,12 @@ impl Mutator {
             ],
             max_alterations: DEFAULT_MAX_ALTERATIONS,
         };
+        tracing::debug!(
+            functions = mutator.functions.len(),
+            max_alterations = mutator.max_alterations,
+            "initialized mutator"
+        );
+        mutator
     }
 
     pub fn mutate(&self, input: &mut String) -> Vec<MutationKind> {
