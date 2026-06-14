@@ -14,6 +14,10 @@ pub enum FuzzerError {
     NoSeedToSchedule,
     #[error("seed with id `{0}` was tried to be accessed but not found")]
     SeedNotFound(usize),
+    #[error("max input bytes must be greater than zero")]
+    InvalidMaxInputBytes,
+    #[error("initial seed is {size} bytes, exceeding the {max} byte limit")]
+    InitialSeedTooLarge { size: usize, max: usize },
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -34,11 +38,15 @@ pub enum MutationKind {
     InsertionSpecialChar(char),
     InsertionSpecialSequence(String),
     InsertionRandomChar(char),
-    InsertWindowDriveSegment,
+    InsertionWindowDriveSegment,
     InsertionEnclosedAlphaNumeric(char),
     InsertionHalfFullWidth(char),
     InsertionNkfc(char),
+    InsertionURLEncodedSpecial,
     URLEncoding,
+    Deletion,
+    ReplacementRandomChar(char),
+    ReplacementSpecialChar(char),
 }
 
 pub type Finding = HashMap<parsers::types::ParserKind, parsers::types::ParserResult>;

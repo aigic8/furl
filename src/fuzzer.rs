@@ -9,6 +9,19 @@ use types::*;
 
 use crate::fuzzer::parsers::{Parser, types::ParserKind};
 
+#[derive(Debug, Clone, Copy)]
+pub struct FuzzerConfig {
+    pub max_input_bytes: usize,
+}
+
+impl Default for FuzzerConfig {
+    fn default() -> Self {
+        Self {
+            max_input_bytes: 8 * 1024,
+        }
+    }
+}
+
 pub struct Fuzzer<F>
 where
     F: FnMut(&Seed),
@@ -19,6 +32,7 @@ where
     mutator: mutator::Mutator,
     scheduler: scheduler::PowerScheduler,
     on_finding: F,
+    max_input_bytes: usize,
 }
 
 impl<F> Fuzzer<F>
@@ -28,11 +42,24 @@ where
     pub fn new(
         initial_inputs: Vec<String>,
         parsers: (ParserKind, ParserKind),
+        config: FuzzerConfig,
         on_finding: F,
     ) -> Result<Self, FuzzerError> {
         if initial_inputs.is_empty() {
             tracing::warn!("refusing to initialize fuzzer without seeds");
             return Err(FuzzerError::EmptyInitialSeeds);
+        }
+        if config.max_input_bytes == 0 {
+            return Err(FuzzerError::InvalidMaxInputBytes);
+        }
+        if let Some(input) = initial_inputs
+            .iter()
+            .find(|input| input.len() > config.max_input_bytes)
+        {
+            return Err(FuzzerError::InitialSeedTooLarge {
+                size: input.len(),
+                max: config.max_input_bytes,
+            });
         }
 
         tracing::info!(initial_seeds = initial_inputs.len(), "initializing fuzzer");
@@ -56,11 +83,12 @@ where
 
         let mut fuzzer = Fuzzer {
             corpus: initial_seeds,
-            mutator: mutator::Mutator::new(),
+            mutator: mutator::Mutator::new(config.max_input_bytes),
             scheduler: power_scheduler,
             parsers: Parser::new(parsers),
             on_finding,
             next_seed_id,
+            max_input_bytes: config.max_input_bytes,
         };
         fuzzer.compact_corpus_if_needed();
         Ok(fuzzer)
@@ -97,6 +125,14 @@ where
 
             let mut mutated_input = seed.input.clone();
             let _ = self.mutator.mutate(&mut mutated_input);
+            if mutated_input.len() > self.max_input_bytes {
+                tracing::warn!(
+                    input_bytes = mutated_input.len(),
+                    max_input_bytes = self.max_input_bytes,
+                    "discarding oversized mutated input"
+                );
+                continue;
+            }
             let finding = self.parsers.fuzz_parsers(&mutated_input);
 
             self.scheduler.add_seed(self.next_seed_id);
@@ -139,6 +175,7 @@ mod tests {
         let mut fuzzer = Fuzzer::new(
             vec!["initial".to_owned()],
             (ParserKind::Rust, ParserKind::Go),
+            FuzzerConfig::default(),
             |_| {},
         )
         .unwrap();
@@ -163,5 +200,32 @@ mod tests {
 
         assert_eq!(fuzzer.corpus.keys().copied().collect::<Vec<_>>(), vec![2]);
         assert_eq!(fuzzer.scheduler.energies(), vec![(2, 0.0)]);
+    }
+
+    #[test]
+    fn rejects_initial_seed_over_byte_limit() {
+        let result = Fuzzer::new(
+            vec!["12345".to_owned()],
+            (ParserKind::Rust, ParserKind::Go),
+            FuzzerConfig { max_input_bytes: 4 },
+            |_| {},
+        );
+
+        assert!(matches!(
+            result,
+            Err(FuzzerError::InitialSeedTooLarge { size: 5, max: 4 })
+        ));
+    }
+
+    #[test]
+    fn rejects_zero_byte_limit() {
+        let result = Fuzzer::new(
+            vec!["initial".to_owned()],
+            (ParserKind::Rust, ParserKind::Go),
+            FuzzerConfig { max_input_bytes: 0 },
+            |_| {},
+        );
+
+        assert!(matches!(result, Err(FuzzerError::InvalidMaxInputBytes)));
     }
 }

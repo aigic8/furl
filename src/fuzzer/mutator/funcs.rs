@@ -77,52 +77,13 @@ static NKFC: [char; 176] = [
     '\u{ffe8}', '\u{ffe9}', '\u{ffea}', '\u{ffeb}', '\u{ffec}', '\u{ffed}', '\u{ffee}', '\u{ffef}',
 ];
 
-pub fn mutate_insert_random_after_scheme(input: &mut String) -> MutationKind {
-    let rand_position = random_char_boundary(input, Some(7), None);
-    let random_special_char: char = rand::random();
-    input.insert(rand_position, random_special_char);
-    return MutationKind::InsertionRandomChar(random_special_char);
-}
-
-pub fn mutate_insert_special_char_after_scheme(input: &mut String) -> MutationKind {
-    let rand_position = random_char_boundary(input, Some(7), None);
-    let random_special_char = SPECIAL_CHARS[rand::random_range(..SPECIAL_CHARS.len())];
-    input.insert(rand_position, random_special_char);
-    return MutationKind::InsertionSpecialChar(random_special_char);
-}
-
-pub fn mutate_insert_enclosed_alpha_numeric_after_scheme(input: &mut String) -> MutationKind {
-    let rand_position = random_char_boundary(input, Some(7), None);
-    let random_char = ENCLOSED_ALPHA_NUMERIC[rand::random_range(..ENCLOSED_ALPHA_NUMERIC.len())];
-    input.insert(rand_position, random_char);
-    return MutationKind::InsertionEnclosedAlphaNumeric(random_char);
-}
-
-pub fn mutate_insert_half_full_width_after_scheme(input: &mut String) -> MutationKind {
-    let rand_position = random_char_boundary(input, Some(7), None);
-    let random_char = HALF_FULL_WIDTH[rand::random_range(..HALF_FULL_WIDTH.len())];
-    input.insert(rand_position, random_char);
-    return MutationKind::InsertionHalfFullWidth(random_char);
-}
-
-pub fn mutate_insert_nkfc_after_scheme(input: &mut String) -> MutationKind {
-    let rand_position = random_char_boundary(input, Some(7), None);
-    let random_char = NKFC[rand::random_range(..NKFC.len())];
-    input.insert(rand_position, random_char);
-    return MutationKind::InsertionNkfc(random_char);
-}
-
-pub fn mutate_insert_special_sequence_after_scheme(input: &mut String) -> MutationKind {
-    let combo_len = rand::random_range(2..4);
-    let mut chars_vec = Vec::with_capacity(combo_len);
-    for _ in 0..combo_len {
-        let random_special_char = SPECIAL_CHARS[rand::random_range(..SPECIAL_CHARS.len())];
-        chars_vec.push(random_special_char);
-    }
-    let rand_position = random_char_boundary(input, Some(7), None);
-    let combo: String = chars_vec.into_iter().collect();
-    input.insert_str(rand_position, &combo);
-    return MutationKind::InsertionSpecialSequence(combo);
+pub fn mutate_insert_url_encoded_char_special(input: &mut String) -> MutationKind {
+    let rand_position = random_char_boundary(input, None, None);
+    let random_special_char =
+        String::from(SPECIAL_CHARS[rand::random_range(..SPECIAL_CHARS.len())]);
+    let url_encoded = urlencoding::encode(&random_special_char);
+    input.insert_str(rand_position, &url_encoded);
+    return MutationKind::InsertionURLEncodedSpecial;
 }
 
 pub fn mutate_insert_random(input: &mut String) -> MutationKind {
@@ -165,7 +126,7 @@ pub fn mutate_insert_windows_drive_segment(input: &mut String) -> MutationKind {
     let rand_position = random_char_boundary(input, None, None);
     let drive_segment = format!("{}:/", rand::random_range('a'..='z'));
     input.insert_str(rand_position, &drive_segment);
-    return MutationKind::InsertWindowDriveSegment;
+    return MutationKind::InsertionWindowDriveSegment;
 }
 
 pub fn mutate_insert_special_sequence(input: &mut String) -> MutationKind {
@@ -179,6 +140,34 @@ pub fn mutate_insert_special_sequence(input: &mut String) -> MutationKind {
     let combo: String = chars_vec.into_iter().collect();
     input.insert_str(rand_position, &combo);
     return MutationKind::InsertionSpecialSequence(combo);
+}
+
+pub fn mutate_delete_range(input: &mut String) -> MutationKind {
+    let char_count = input.chars().count();
+    if char_count == 0 {
+        return MutationKind::Deletion;
+    }
+
+    let start_char = rand::random_range(0..char_count);
+    let max_delete_chars = (char_count - start_char).min(16);
+    let delete_chars = rand::random_range(1..=max_delete_chars);
+    let end_char = start_char + delete_chars;
+    let start = char_index_to_byte(input, start_char);
+    let end = char_index_to_byte(input, end_char);
+    input.replace_range(start..end, "");
+    return MutationKind::Deletion;
+}
+
+pub fn mutate_replace_random(input: &mut String) -> MutationKind {
+    let random_char: char = rand::random();
+    replace_random_char(input, random_char);
+    return MutationKind::ReplacementRandomChar(random_char);
+}
+
+pub fn mutate_replace_special_char(input: &mut String) -> MutationKind {
+    let random_char = SPECIAL_CHARS[rand::random_range(..SPECIAL_CHARS.len())];
+    replace_random_char(input, random_char);
+    return MutationKind::ReplacementSpecialChar(random_char);
 }
 
 pub fn mutate_url_encode(input: &mut String) -> MutationKind {
@@ -200,10 +189,30 @@ pub fn mutate_url_encode(input: &mut String) -> MutationKind {
 }
 
 fn random_char_boundary(input: &str, start: Option<usize>, end: Option<usize>) -> usize {
-    let start = start.unwrap_or(0);
-    let end = end.unwrap_or(input.chars().count());
-    let char_index = rand::random_range(start..end);
-    return input.char_indices().nth(char_index).unwrap().0;
+    let char_count = input.chars().count();
+    let start = start.unwrap_or(0).min(char_count);
+    let end = end.unwrap_or(char_count).min(char_count).max(start);
+    let char_index = rand::random_range(start..=end);
+    return char_index_to_byte(input, char_index);
+}
+
+fn replace_random_char(input: &mut String, replacement: char) {
+    let char_count = input.chars().count();
+    if char_count == 0 {
+        return;
+    }
+
+    let char_index = rand::random_range(0..char_count);
+    let start = char_index_to_byte(input, char_index);
+    let end = char_index_to_byte(input, char_index + 1);
+    input.replace_range(start..end, &replacement.to_string());
+}
+
+fn char_index_to_byte(input: &str, char_index: usize) -> usize {
+    input
+        .char_indices()
+        .nth(char_index)
+        .map_or(input.len(), |(index, _)| index)
 }
 
 #[cfg(test)]
@@ -289,6 +298,35 @@ mod tests {
             mutate_url_encode(&mut input);
 
             assert!(input.contains('%'));
+        }
+    }
+
+    #[test]
+    fn delete_range_preserves_character_boundaries() {
+        let original = "ab😀🦀cd";
+
+        for _ in 0..100 {
+            let mut input = original.to_owned();
+            mutate_delete_range(&mut input);
+
+            assert!(input.chars().count() < original.chars().count());
+            assert_ne!(input, original);
+        }
+    }
+
+    #[test]
+    fn replacement_preserves_character_count() {
+        let original = "ab😀🦀cd";
+
+        for _ in 0..100 {
+            let mut input = original.to_owned();
+            let mutation = mutate_replace_random(&mut input);
+            let MutationKind::ReplacementRandomChar(replacement) = mutation else {
+                panic!("expected a random-character replacement");
+            };
+
+            assert_eq!(input.chars().count(), original.chars().count());
+            assert!(input.contains(replacement));
         }
     }
 

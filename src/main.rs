@@ -35,12 +35,20 @@ struct Args {
     /// parser 2 for fuzzing
     #[arg(short, long, value_enum)]
     left: ParserKind,
+
+    /// Maximum UTF-8 byte length of a generated input.
+    #[arg(long, default_value = "8192")]
+    max_input_bytes: NonZeroUsize,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     tracing_subscriber::fmt::init();
     let args = Args::parse();
     fs::create_dir_all(&args.output)?;
+
+    let tag = chrono::Local::now()
+        .format("%y-%m-%d--%H-%M-%S")
+        .to_string();
 
     rayon::ThreadPoolBuilder::new()
         .num_threads(args.threads.get())
@@ -53,6 +61,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         thread_number,
                         &args.output,
                         (args.right.to_owned(), args.left.to_owned()),
+                        &tag,
+                        args.max_input_bytes.get(),
                     )
                 })
         })?;
@@ -64,11 +74,13 @@ fn run_fuzzer(
     thread_number: usize,
     output: &std::path::Path,
     parsers: (ParserKind, ParserKind),
+    tag: &str,
+    max_input_bytes: usize,
 ) -> io::Result<()> {
     let _span = tracing::span!(Level::INFO, "fuzzer_thread", thread_number).entered();
     let mut output_file = File::create(output.join(format!(
-        "fuzzer_{}-{}_{thread_number}",
-        &parsers.0, &parsers.1
+        "{}-{}__{}__{thread_number}",
+        &parsers.0, &parsers.1, tag,
     )))?;
     let mut fuzzer = fuzzer::Fuzzer::new(
         vec![
@@ -112,9 +124,10 @@ fn run_fuzzer(
         .map(String::from)
         .collect(),
         parsers,
+        fuzzer::FuzzerConfig { max_input_bytes },
         move |seed| write_finding(&mut output_file, seed),
     )
-    .expect("initial fuzzer seeds must not be empty");
+    .expect("fuzzer configuration and initial seeds must be valid");
 
     fuzzer
         .run(None)
