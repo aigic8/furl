@@ -1,3 +1,10 @@
+use std::collections::HashMap;
+
+use crate::fuzzer::parsers;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Seed {
     pub input: String,
     pub score: u8,
@@ -11,3 +18,5 @@ pub enum MutationKind {
     InsertionSpecialSequence(String),
     InsertionRandomChar(char),
 }
+
+pub type Finding = HashMap<parsers::types::ParserKind, parsers::types::ParserResult>;
