@@ -79,11 +79,15 @@ fn run_fuzzer(
             "http://example.com/",
             "https://example.com:443/path",
             "https://example.com./path",
+            "http:evil.example",
             // IP address interpretations
             "http://127.0.0.1:80/a",
             "http://[::1]:8080/a",
             "http://0177.0.0.1/a",
             "http://0x7f000001/a",
+            "http://127%2e0%2e0%2e1/",
+            "http://127.\n1/",
+            "custom://exa%mple/a",
             // Unicode and IDNA
             "https://bücher.example/café?q=✓#résumé",
             "https://xn--bcher-kva.example/%C3%A9",
@@ -102,6 +106,7 @@ fn run_fuzzer(
             "http://user@@example.com/",
             "http://example.com:65536/",
             "http://example.com/%",
+            "http:\\evil.example\\admin",
         ]
         .into_iter()
         .map(String::from)

@@ -1,7 +1,7 @@
 use crate::fuzzer::types::*;
 
-static SPECIAL_CHARS: [char; 13] = [
-    '@', ':', '\\', '/', '?', '&', '#', '.', ';', ' ', '\0', '\n', '\r',
+static SPECIAL_CHARS: [char; 14] = [
+    '@', ':', '\\', '/', '?', '&', '#', '.', ';', ' ', '\0', '\n', '\r', '\t',
 ];
 
 static ENCLOSED_ALPHA_NUMERIC: [char; 160] = [
@@ -158,6 +158,14 @@ pub fn mutate_insert_nkfc(input: &mut String) -> MutationKind {
     let random_char = NKFC[rand::random_range(..NKFC.len())];
     input.insert(rand_position, random_char);
     return MutationKind::InsertionNkfc(random_char);
+}
+
+/// windows drive segments are handled specially in rust
+pub fn mutate_insert_windows_drive_segment(input: &mut String) -> MutationKind {
+    let rand_position = random_char_boundary(input, None, None);
+    let drive_segment = format!("{}:/", rand::random_range('a'..='z'));
+    input.insert_str(rand_position, &drive_segment);
+    return MutationKind::InsertWindowDriveSegment;
 }
 
 pub fn mutate_insert_special_sequence(input: &mut String) -> MutationKind {

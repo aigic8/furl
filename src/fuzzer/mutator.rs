@@ -19,6 +19,7 @@ impl Mutator {
                 funcs::mutate_insert_enclosed_alpha_numeric,
                 funcs::mutate_insert_half_full_width,
                 funcs::mutate_insert_nkfc,
+                funcs::mutate_insert_windows_drive_segment,
                 funcs::mutate_url_encode,
             ],
             max_alterations: DEFAULT_MAX_ALTERATIONS,

@@ -13,3 +13,6 @@
   to `https://example.com/hello`. In other languages, (like Node) this is the
   default behavior and after parsing the path would become
   `https://example.com/hello`.
+- Using `file://` protocol rust and a windows drive letter, rust will DROP the
+  hostname when the url being parsed. For instance,
+  `file://example.com/c:/hello/there` would become `file://c://hello/there`

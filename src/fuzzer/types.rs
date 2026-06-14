@@ -34,6 +34,7 @@ pub enum MutationKind {
     InsertionSpecialChar(char),
     InsertionSpecialSequence(String),
     InsertionRandomChar(char),
+    InsertWindowDriveSegment,
     InsertionEnclosedAlphaNumeric(char),
     InsertionHalfFullWidth(char),
     InsertionNkfc(char),
