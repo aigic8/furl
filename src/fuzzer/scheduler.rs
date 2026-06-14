@@ -59,6 +59,10 @@ pub struct SchedulerConfig {
     pub species_frequency_threshold: u64,
     /// Temporarily suppress a seed fuzzed this many times more than average.
     pub max_mutation_factor: u64,
+    /// Start a new scheduling epoch when this many seeds are registered.
+    pub max_number_of_seeds: usize,
+    /// Keep at most this many seeds when starting a new scheduling epoch.
+    pub number_of_retained_seeds: usize,
 }
 
 impl Default for SchedulerConfig {
@@ -67,6 +71,8 @@ impl Default for SchedulerConfig {
             number_of_rarest_species: 100,
             species_frequency_threshold: 0xff,
             max_mutation_factor: 20,
+            max_number_of_seeds: 100_000,
+            number_of_retained_seeds: 10_000,
         }
     }
 }
@@ -144,6 +150,14 @@ impl PowerScheduler {
             config.max_mutation_factor > 0,
             "max_mutation_factor must be greater than zero"
         );
+        assert!(
+            config.number_of_retained_seeds > 0,
+            "number_of_retained_seeds must be greater than zero"
+        );
+        assert!(
+            config.number_of_retained_seeds < config.max_number_of_seeds,
+            "number_of_retained_seeds must be less than max_number_of_seeds"
+        );
 
         Self {
             config,
@@ -180,6 +194,21 @@ impl PowerScheduler {
         self.active_executions = self.active_executions.saturating_sub(seed.executions);
         self.seed_order.retain(|candidate| *candidate != seed_id);
         true
+    }
+
+    /// Starts a fresh scheduling epoch when the configured seed limit is reached.
+    ///
+    /// One productive parent is retained for each rare species where possible,
+    /// and the remaining capacity is filled with the highest-energy seeds. The
+    /// returned IDs let the owner remove the same seeds from its corpus.
+    pub fn compact_if_needed(&mut self) -> Option<HashSet<SeedId>> {
+        if self.seeds.len() < self.config.max_number_of_seeds {
+            return None;
+        }
+
+        let retained = self.select_seeds_to_retain();
+        self.start_new_epoch(&retained);
+        Some(retained)
     }
 
     pub fn local_incidence(&self, seed_id: SeedId, species: &DifferentialSpecies) -> Option<u64> {
@@ -343,6 +372,97 @@ impl PowerScheduler {
         }
 
         weights
+    }
+
+    fn select_seeds_to_retain(&self) -> HashSet<SeedId> {
+        let limit = self.config.number_of_retained_seeds.min(self.seeds.len());
+        let mut rare_species = (0..self.species.len())
+            .filter(|species_id| self.is_rare(*species_id))
+            .collect::<Vec<_>>();
+        rare_species
+            .sort_unstable_by_key(|species_id| (self.species[*species_id].incidence, *species_id));
+        let rare_species_set = rare_species.iter().copied().collect::<HashSet<_>>();
+
+        let mut best_producers = HashMap::<SpeciesId, SeedId>::new();
+        for (seed_id, seed) in &self.seeds {
+            for species_id in seed.local_incidence.keys() {
+                if !rare_species_set.contains(species_id) {
+                    continue;
+                }
+
+                let should_replace = best_producers
+                    .get(species_id)
+                    .map(|current| self.is_better_producer(*seed_id, *current, *species_id))
+                    .unwrap_or(true);
+                if should_replace {
+                    best_producers.insert(*species_id, *seed_id);
+                }
+            }
+        }
+
+        let mut retained = HashSet::with_capacity(limit);
+        for species_id in rare_species {
+            if let Some(seed_id) = best_producers.get(&species_id) {
+                retained.insert(*seed_id);
+                if retained.len() == limit {
+                    return retained;
+                }
+            }
+        }
+
+        let mut remaining = self
+            .seed_order
+            .iter()
+            .copied()
+            .filter(|seed_id| !retained.contains(seed_id))
+            .collect::<Vec<_>>();
+        remaining.sort_unstable_by(|left, right| {
+            self.seeds[right]
+                .entropy()
+                .total_cmp(&self.seeds[left].entropy())
+                .then_with(|| right.cmp(left))
+        });
+        retained.extend(remaining.into_iter().take(limit - retained.len()));
+        retained
+    }
+
+    fn is_better_producer(
+        &self,
+        candidate_id: SeedId,
+        current_id: SeedId,
+        species_id: SpeciesId,
+    ) -> bool {
+        let candidate = &self.seeds[&candidate_id];
+        let current = &self.seeds[&current_id];
+        let candidate_incidence = candidate.local_incidence[&species_id] as u128;
+        let current_incidence = current.local_incidence[&species_id] as u128;
+        let candidate_executions = candidate.executions.max(1) as u128;
+        let current_executions = current.executions.max(1) as u128;
+
+        (candidate_incidence * current_executions)
+            .cmp(&(current_incidence * candidate_executions))
+            .then_with(|| candidate.entropy().total_cmp(&current.entropy()))
+            .then_with(|| candidate_id.cmp(&current_id))
+            .is_gt()
+    }
+
+    fn start_new_epoch(&mut self, retained: &HashSet<SeedId>) {
+        self.seeds = retained
+            .iter()
+            .map(|seed_id| (*seed_id, SeedStatistics::new(0)))
+            .collect();
+        self.seed_order = self
+            .seed_order
+            .iter()
+            .copied()
+            .filter(|seed_id| retained.contains(seed_id))
+            .collect();
+        self.species_ids = HashMap::new();
+        self.species = Vec::new();
+        self.threshold_rare_count = 0;
+        self.abundant_species = BTreeSet::new();
+        self.rare_above_threshold_species = HashSet::new();
+        self.active_executions = 0;
     }
 
     fn increment_global_incidence(&mut self, species: DifferentialSpecies) -> SpeciesId {
@@ -802,6 +922,7 @@ mod tests {
             number_of_rarest_species: 1,
             species_frequency_threshold: 1,
             max_mutation_factor: 20,
+            ..SchedulerConfig::default()
         });
         let first = species([UrlSegment::Host]);
         let second = species([UrlSegment::Path]);
@@ -850,5 +971,76 @@ mod tests {
             Err(SchedulerError::UnknownSeed(99))
         );
         assert_eq!(scheduler.total_executions, 0);
+    }
+
+    #[test]
+    fn compaction_preserves_rare_species_producers_and_starts_a_new_epoch() {
+        let mut scheduler = PowerScheduler::new(SchedulerConfig {
+            max_number_of_seeds: 4,
+            number_of_retained_seeds: 2,
+            ..SchedulerConfig::default()
+        });
+        for seed_id in 1..=4 {
+            scheduler.add_seed(seed_id);
+        }
+        scheduler
+            .record_species(1, [species([UrlSegment::Host])])
+            .unwrap();
+        scheduler
+            .record_species(2, [species([UrlSegment::Path])])
+            .unwrap();
+
+        let retained = scheduler.compact_if_needed().unwrap();
+
+        assert_eq!(retained, HashSet::from([1, 2]));
+        assert_eq!(scheduler.seed_order, vec![1, 2]);
+        assert!(scheduler.species_ids.is_empty());
+        assert!(scheduler.species.is_empty());
+        assert_eq!(scheduler.active_executions, 0);
+        assert_eq!(scheduler.total_executions, 2);
+        assert!(scheduler.seeds.values().all(|seed| {
+            seed.executions == 0
+                && seed.local_incidence.is_empty()
+                && seed.sum_incidence == 1.0
+                && seed.incidence_log_sum == 0.0
+        }));
+        assert!(scheduler.compact_if_needed().is_none());
+    }
+
+    #[test]
+    fn compaction_fills_unused_capacity_with_highest_energy_seeds() {
+        let mut scheduler = PowerScheduler::new(SchedulerConfig {
+            max_number_of_seeds: 4,
+            number_of_retained_seeds: 2,
+            ..SchedulerConfig::default()
+        });
+        for seed_id in 1..=4 {
+            scheduler.add_seed(seed_id);
+        }
+        scheduler
+            .record_species(1, [species([UrlSegment::Host])])
+            .unwrap();
+
+        let retained = scheduler.compact_if_needed().unwrap();
+
+        assert!(retained.contains(&1));
+        assert!(retained.contains(&4));
+        assert_eq!(retained.len(), 2);
+        assert!(
+            scheduler
+                .probabilities()
+                .iter()
+                .all(|(seed_id, _)| retained.contains(seed_id))
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "number_of_retained_seeds must be less than max_number_of_seeds")]
+    fn rejects_compaction_without_hysteresis() {
+        PowerScheduler::new(SchedulerConfig {
+            max_number_of_seeds: 10,
+            number_of_retained_seeds: 10,
+            ..SchedulerConfig::default()
+        });
     }
 }

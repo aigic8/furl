@@ -15,7 +15,7 @@ fn main() {
         print_finding,
     )
     .unwrap();
-    f.run(100_000).unwrap();
+    f.run(None).unwrap();
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]

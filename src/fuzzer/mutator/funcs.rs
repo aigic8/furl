@@ -126,8 +126,18 @@ pub fn mutate_insert_special_sequence(input: &mut String) -> MutationKind {
 }
 
 pub fn mutate_url_encode(input: &mut String) -> MutationKind {
-    let start = random_char_boundary(input, None, Some(input.chars().count() - 1));
-    let end = random_char_boundary(input, Some(start), None);
+    let char_count = input.chars().count();
+    if char_count == 0 {
+        return MutationKind::URLEncoding;
+    }
+
+    let start_char = rand::random_range(0..char_count);
+    let end_char = rand::random_range(start_char + 1..=char_count);
+    let start = input.char_indices().nth(start_char).unwrap().0;
+    let end = input
+        .char_indices()
+        .nth(end_char)
+        .map_or(input.len(), |(index, _)| index);
     let url_encoded_section = urlencoding::encode(&input[start..end]).into_owned();
     input.replace_range(start..end, &url_encoded_section);
     return MutationKind::URLEncoding;
@@ -194,6 +204,36 @@ mod tests {
             original.chars().count() + sequence.chars().count()
         );
         assert!(contains_insertion(&input, original, &sequence));
+    }
+
+    #[test]
+    fn url_encode_handles_empty_input() {
+        let mut input = String::new();
+
+        let mutation = mutate_url_encode(&mut input);
+
+        assert!(matches!(mutation, MutationKind::URLEncoding));
+        assert!(input.is_empty());
+    }
+
+    #[test]
+    fn url_encode_handles_single_character_input() {
+        let mut input = " ".to_owned();
+
+        mutate_url_encode(&mut input);
+
+        assert_eq!(input, "%20");
+    }
+
+    #[test]
+    fn url_encode_uses_character_boundaries() {
+        for _ in 0..100 {
+            let mut input = "😀🦀".to_owned();
+
+            mutate_url_encode(&mut input);
+
+            assert!(input.contains('%'));
+        }
     }
 
     fn remove_chars_at(input: &str, start: usize, count: usize) -> String {

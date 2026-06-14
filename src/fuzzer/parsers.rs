@@ -48,16 +48,28 @@ pub fn run_go_parser(input: &str) -> ParserResult {
 }
 
 fn parse_raw_parser_json(raw_json: &[u8]) -> ParserResult {
-    let result = serde_json::from_slice::<ParserAppRawResult>(raw_json)
-        .map_err(|err| ParserError::AppError(err.to_string()))?;
+    let result = serde_json::from_slice::<ParserAppRawResult>(raw_json).map_err(|err| {
+        ParserError::AppError(format!(
+            "error parsing raw json app response: {:?}",
+            err.to_string()
+        ))
+    })?;
 
     match result {
         ParserAppRawResult::Success(res) => {
             let decode = |value: String| {
-                let bytes = STANDARD
-                    .decode(value)
-                    .map_err(|err| ParserError::AppError(err.to_string()))?;
-                String::from_utf8(bytes).map_err(|err| ParserError::AppError(err.to_string()))
+                let bytes = STANDARD.decode(value).map_err(|err| {
+                    ParserError::AppError(format!(
+                        "error parsing json field value: {:?}",
+                        err.to_string()
+                    ))
+                })?;
+                String::from_utf8(bytes).map_err(|err| {
+                    ParserError::AppError(format!(
+                        "error json field value bytes to string: {:?}",
+                        err.to_string()
+                    ))
+                })
             };
 
             Ok(ParserURL {
