@@ -1,18 +1,14 @@
 //! Entropy-based power scheduling for differential URL fuzzing.
 //!
-//! A mutation may belong to multiple species. A species is either a distinct
-//! disagreement in one URL segment, a validity disagreement, or a crash
+//! A mutation may belong to multiple species. A species is either the complete
+//! set of URL segments that disagree, a validity disagreement, or a crash
 //! disagreement between a pair of parsers. The scheduler tracks the incidence
 //! of those species in each seed's mutation neighborhood and gives more energy
 //! to seeds with greater local Shannon entropy.
 //!
 
-use std::{
-    collections::{BTreeSet, HashMap, HashSet},
-    println,
-};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
-use lazy_static::lazy_static;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -24,7 +20,7 @@ use crate::fuzzer::{
 pub type SeedId = usize;
 type SpeciesId = usize;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum UrlSegment {
     Scheme,
     Username,
@@ -38,12 +34,10 @@ pub enum UrlSegment {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum DifferentialSpecies {
-    Segment {
+    Segments {
         left_parser: ParserKind,
         right_parser: ParserKind,
-        segment: UrlSegment,
-        left_value: String,
-        right_value: String,
+        segments: BTreeSet<UrlSegment>,
     },
     Validity {
         left_parser: ParserKind,
@@ -133,7 +127,7 @@ pub struct PowerScheduler {
     species: Vec<GlobalSpecies>,
     threshold_rare_count: usize,
     abundant_species: BTreeSet<(u64, SpeciesId)>,
-    rare_abundant_species: HashSet<SpeciesId>,
+    rare_above_threshold_species: HashSet<SpeciesId>,
     pub total_executions: u64,
     active_executions: u64,
 }
@@ -159,7 +153,7 @@ impl PowerScheduler {
             species: Vec::new(),
             threshold_rare_count: 0,
             abundant_species: BTreeSet::new(),
-            rare_abundant_species: HashSet::new(),
+            rare_above_threshold_species: HashSet::new(),
             total_executions: 0,
             active_executions: 0,
         }
@@ -170,7 +164,8 @@ impl PowerScheduler {
             return false;
         }
 
-        let number_of_rare_species = self.threshold_rare_count + self.rare_abundant_species.len();
+        let number_of_rare_species =
+            self.threshold_rare_count + self.rare_above_threshold_species.len();
         self.seeds
             .insert(seed_id, SeedStatistics::new(number_of_rare_species));
         self.seed_order.push(seed_id);
@@ -264,10 +259,6 @@ impl PowerScheduler {
                 seed.incidence_log_sum +=
                     incidence_log(new_smoothed_incidence) - incidence_log(old_smoothed_incidence);
             }
-        }
-
-        if self.total_executions % 1000 == 0 {
-            println!("Hello")
         }
 
         self.total_executions = self.total_executions.saturating_add(1);
@@ -405,12 +396,12 @@ impl PowerScheduler {
             .collect::<HashSet<_>>();
 
         let removed = self
-            .rare_abundant_species
+            .rare_above_threshold_species
             .difference(&wanted)
             .copied()
             .collect::<Vec<_>>();
         let added = wanted
-            .difference(&self.rare_abundant_species)
+            .difference(&self.rare_above_threshold_species)
             .copied()
             .collect::<Vec<_>>();
 
@@ -420,7 +411,7 @@ impl PowerScheduler {
         for species_id in added {
             self.add_rare_species(species_id);
         }
-        self.rare_abundant_species = wanted;
+        self.rare_above_threshold_species = wanted;
     }
 
     fn add_rare_species(&mut self, species_id: SpeciesId) {
@@ -443,7 +434,7 @@ impl PowerScheduler {
 
     fn is_rare(&self, species_id: SpeciesId) -> bool {
         self.species[species_id].incidence <= self.config.species_frequency_threshold
-            || self.rare_abundant_species.contains(&species_id)
+            || self.rare_above_threshold_species.contains(&species_id)
     }
 }
 
@@ -549,16 +540,19 @@ fn compare_urls(
         ),
     ];
 
-    for (segment, left_value, right_value) in segments {
-        if left_value != right_value {
-            species.push(DifferentialSpecies::Segment {
-                left_parser: left_parser.clone(),
-                right_parser: right_parser.clone(),
-                segment,
-                left_value: left_value.clone(),
-                right_value: right_value.clone(),
-            });
-        }
+    let differing_segments = segments
+        .into_iter()
+        .filter_map(|(segment, left_value, right_value)| {
+            (left_value != right_value).then_some(segment)
+        })
+        .collect::<BTreeSet<_>>();
+
+    if !differing_segments.is_empty() {
+        species.push(DifferentialSpecies::Segments {
+            left_parser: left_parser.clone(),
+            right_parser: right_parser.clone(),
+            segments: differing_segments,
+        });
     }
 }
 
@@ -594,13 +588,14 @@ mod tests {
         HashMap::from([(ParserKind::Rust, rust), (ParserKind::Go, go)])
     }
 
-    fn species(name: &str) -> DifferentialSpecies {
-        DifferentialSpecies::Segment {
+    fn species<I>(segments: I) -> DifferentialSpecies
+    where
+        I: IntoIterator<Item = UrlSegment>,
+    {
+        DifferentialSpecies::Segments {
             left_parser: ParserKind::Go,
             right_parser: ParserKind::Rust,
-            segment: UrlSegment::Host,
-            left_value: name.to_owned(),
-            right_value: format!("{name}-other"),
+            segments: segments.into_iter().collect(),
         }
     }
 
@@ -622,18 +617,44 @@ mod tests {
     }
 
     #[test]
-    fn creates_one_species_for_each_different_url_segment() {
+    fn creates_one_species_for_the_complete_differential_shape() {
         let species = species_for_finding(&finding(Ok(url("go")), Ok(url("rust"))));
 
-        assert_eq!(species.len(), 8);
-        assert!(species.iter().all(|species| matches!(
+        assert_eq!(
             species,
-            DifferentialSpecies::Segment {
+            vec![DifferentialSpecies::Segments {
                 left_parser: ParserKind::Go,
                 right_parser: ParserKind::Rust,
-                ..
-            }
-        )));
+                segments: BTreeSet::from([
+                    UrlSegment::Scheme,
+                    UrlSegment::Username,
+                    UrlSegment::Password,
+                    UrlSegment::Host,
+                    UrlSegment::Port,
+                    UrlSegment::Path,
+                    UrlSegment::Query,
+                    UrlSegment::Fragment,
+                ]),
+            }]
+        );
+    }
+
+    #[test]
+    fn exact_values_do_not_change_the_differential_species() {
+        let mut first_go = url("same");
+        let mut first_rust = first_go.clone();
+        first_go.host = "first-go-host".to_owned();
+        first_rust.host = "first-rust-host".to_owned();
+
+        let mut second_go = url("same");
+        let mut second_rust = second_go.clone();
+        second_go.host = "second-go-host".to_owned();
+        second_rust.host = "second-rust-host".to_owned();
+
+        assert_eq!(
+            species_for_finding(&finding(Ok(first_go), Ok(first_rust))),
+            species_for_finding(&finding(Ok(second_go), Ok(second_rust)))
+        );
     }
 
     #[test]
@@ -690,7 +711,7 @@ mod tests {
     #[test]
     fn records_each_species_once_per_execution() {
         let mut scheduler = PowerScheduler::default();
-        let differential = species("host");
+        let differential = species([UrlSegment::Host]);
         scheduler.add_seed(7);
 
         scheduler
@@ -738,11 +759,21 @@ mod tests {
         scheduler.add_seed(1);
         scheduler.add_seed(2);
 
-        for index in 0..8 {
+        let distinct_segments = [
+            UrlSegment::Scheme,
+            UrlSegment::Username,
+            UrlSegment::Password,
+            UrlSegment::Host,
+            UrlSegment::Port,
+            UrlSegment::Path,
+            UrlSegment::Query,
+            UrlSegment::Fragment,
+        ];
+        for segment in distinct_segments {
+            scheduler.record_species(1, [species([segment])]).unwrap();
             scheduler
-                .record_species(1, [species(&format!("diverse-{index}"))])
+                .record_species(2, [species([UrlSegment::Host])])
                 .unwrap();
-            scheduler.record_species(2, [species("repeated")]).unwrap();
         }
 
         assert!(scheduler.energy(1).unwrap() > scheduler.energy(2).unwrap());
@@ -754,7 +785,7 @@ mod tests {
         scheduler.add_seed(1);
         scheduler.add_seed(2);
         scheduler
-            .record_species(1, [species("known-difference")])
+            .record_species(1, [species([UrlSegment::Host])])
             .unwrap();
 
         let fresh_energy = scheduler.energy(2).unwrap();
@@ -772,8 +803,8 @@ mod tests {
             species_frequency_threshold: 1,
             max_mutation_factor: 20,
         });
-        let first = species("first");
-        let second = species("second");
+        let first = species([UrlSegment::Host]);
+        let second = species([UrlSegment::Path]);
         scheduler.add_seed(1);
 
         scheduler.record_species(1, [first.clone()]).unwrap();
@@ -786,7 +817,7 @@ mod tests {
         let first_id = scheduler.species_ids[&first];
         let second_id = scheduler.species_ids[&second];
         let number_of_rare_species =
-            scheduler.threshold_rare_count + scheduler.rare_abundant_species.len();
+            scheduler.threshold_rare_count + scheduler.rare_above_threshold_species.len();
         assert_eq!(number_of_rare_species, 1);
         assert!(!scheduler.is_rare(first_id));
         assert!(scheduler.is_rare(second_id));
@@ -801,7 +832,7 @@ mod tests {
 
         assert_eq!(scheduler.probabilities(), vec![(10, 0.5), (20, 0.5)]);
         scheduler
-            .record_species(10, [species("differential")])
+            .record_species(10, [species([UrlSegment::Host])])
             .unwrap();
 
         let probabilities = scheduler.probabilities();
@@ -815,7 +846,7 @@ mod tests {
         let mut scheduler = PowerScheduler::default();
 
         assert_eq!(
-            scheduler.record_species(99, [species("unused")]),
+            scheduler.record_species(99, [species([UrlSegment::Host])]),
             Err(SchedulerError::UnknownSeed(99))
         );
         assert_eq!(scheduler.total_executions, 0);

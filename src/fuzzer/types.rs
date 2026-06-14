@@ -34,6 +34,10 @@ pub enum MutationKind {
     InsertionSpecialChar(char),
     InsertionSpecialSequence(String),
     InsertionRandomChar(char),
+    InsertionEnclosedAlphaNumeric(char),
+    InsertionHalfFullWidth(char),
+    InsertionNkfc(char),
+    URLEncoding,
 }
 
 pub type Finding = HashMap<parsers::types::ParserKind, parsers::types::ParserResult>;

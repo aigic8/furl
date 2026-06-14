@@ -16,6 +16,10 @@ impl Mutator {
                 funcs::mutate_insert_random,
                 funcs::mutate_insert_special_char,
                 funcs::mutate_insert_special_sequence,
+                funcs::mutate_insert_enclosed_alpha_numeric,
+                funcs::mutate_insert_half_full_width,
+                funcs::mutate_insert_nkfc,
+                funcs::mutate_url_encode,
             ],
             max_alterations: DEFAULT_MAX_ALTERATIONS,
         };
